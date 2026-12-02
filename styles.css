@@ -226,3 +226,6 @@ img{max-width:100%;display:block}
 .section.roadmap .timeline li.now::before{background:var(--gold);border-color:var(--gold)}
 .section.roadmap .timeline h3{color:#fff}
 .section.roadmap .timeline p{color:rgba(255,255,255,.75)}
+.member .member-mail{display:block;margin-top:.45rem;font-size:.8rem;font-weight:600;color:var(--blue);word-break:break-all}
+.member .member-mail:hover{text-decoration:underline}
+.avatar.avatar-photo{object-fit:cover;padding:0;display:block;margin-left:auto;margin-right:auto}
