@@ -7,7 +7,7 @@
   <title>Secure Portal | Leandrous</title>
   <link rel="icon" href="assets/logo.png">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=14">
+  <link rel="stylesheet" href="styles.css?v=16">
   <style>
     .vault{display:none}
     .vault.open{display:block}
@@ -32,12 +32,15 @@
     <form class="auth-card" id="unlock" autocomplete="off">
       <img src="assets/logo.png" alt="Leandrous">
       <h1>Secure Portal</h1>
-      <p class="sub">Confidential materials shared by the founder. Enter the portal password.</p>
+      <p class="sub">Confidential materials shared by the founder. Sign in with the username and password sent to you.</p>
       <div class="auth-err" id="err" role="alert"></div>
+      <label for="user">Username</label>
+      <input id="user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="YourName@Leandrous.com" required>
       <label for="pw">Password</label>
       <input id="pw" type="password" autocomplete="current-password" required>
-      <button class="btn btn-gold" type="submit">Unlock</button>
-      <p class="progress" id="progress">Unlocking…</p>
+      <button class="btn btn-gold" type="submit">Sign in</button>
+      <p class="progress" id="progress">Signing in…</p>
+      <p class="fine" style="text-align:center;margin-top:.6rem">Forgot your password or need help? Email <a href="mailto:DesiraeL@Leandrous.com?subject=Secure%20Portal%20help">DesiraeL@Leandrous.com</a></p>
       <a class="back" href="./">← Back to leandrous.com</a>
     </form>
   </main>
@@ -61,29 +64,43 @@
   </main>
 
 <script>
-// Files are AES-256-CBC encrypted (OpenSSL "Salted__" format, PBKDF2-SHA256).
-// Nothing readable is stored on the server; the password never leaves the browser.
-const ITER = 250000;
-async function decrypt(buf, password) {
+// Per-person logins for a static site.
+// The portal files are encrypted (AES-256-CBC, OpenSSL "Salted__" format, PBKDF2-SHA256) with one random master key.
+// users.json holds one "key slot" per person: the master key encrypted with that person's own password,
+// filed under a hash of their username. Passwords never leave the browser and are never stored anywhere.
+const SLOT_ITER = 250000, CONTENT_ITER = 1000, PEPPER = 'leandrous-portal:';
+async function decrypt(buf, password, iter) {
   const bytes = new Uint8Array(buf);
   const salt = bytes.slice(8, 16), data = bytes.slice(16);
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: ITER, hash: 'SHA-256' }, base, 384));
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, 384));
   const key = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-CBC', false, ['decrypt']);
   return crypto.subtle.decrypt({ name: 'AES-CBC', iv: bits.slice(32, 48) }, key, data);
 }
+const norm = (u) => u.normalize('NFKD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
+async function slotId(u) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(PEPPER + norm(u)));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const form = document.getElementById('unlock'), err = document.getElementById('err'), prog = document.getElementById('progress');
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   err.classList.remove('show'); prog.classList.add('show');
   const btn = form.querySelector('button'); btn.disabled = true;
-  const pw = document.getElementById('pw').value;
+  const user = document.getElementById('user').value, pw = document.getElementById('pw').value;
   try {
-    const vaultBuf = await fetch('vault.bin', { cache: 'no-store' }).then((r) => r.arrayBuffer());
-    let vault;
-    try { vault = JSON.parse(new TextDecoder().decode(await decrypt(vaultBuf, pw))); }
-    catch { throw new Error('bad'); }
+    const users = await fetch('users.json', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error('load'); return r.json(); });
+    const slot = users.slots[await slotId(user)];
+    let master, vault;
+    try {
+      if (!slot) throw new Error('bad');
+      master = new TextDecoder().decode(await decrypt(b64(slot), pw, users.iter || SLOT_ITER));
+      const vaultBuf = await fetch('vault.bin', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error('load'); return r.arrayBuffer(); });
+      vault = JSON.parse(new TextDecoder().decode(await decrypt(vaultBuf, master, CONTENT_ITER)));
+    } catch (x) { throw new Error(x && x.message === 'load' ? 'load' : 'bad'); }
+    document.getElementById('pw').value = '';
     document.getElementById('gate').style.display = 'none';
     document.getElementById('vault').classList.add('open');
     document.getElementById('videoTitle').textContent = vault.video.title + ' · ' + vault.video.duration;
@@ -92,12 +109,11 @@ form.addEventListener('submit', async (e) => {
       `<div class="card"><h3>${esc(c.name)}</h3><p>${esc(c.role)}</p>` +
       (c.phone ? `<p><a href="tel:${esc(c.phone.replace(/[^0-9+]/g, ''))}">${esc(c.phone)}</a></p>` : '') +
       (c.email ? `<p><a href="mailto:${esc(c.email)}">${esc(c.email)}</a></p>` : '') + `</div>`).join('');
-    const chunks = await Promise.all(vault.video.parts.map((p) => fetch(p).then((r) => { if (!r.ok) throw new Error("load"); return r.arrayBuffer(); })));
-    const vbuf = await new Blob(chunks).arrayBuffer();
-    const plain = await decrypt(vbuf, pw);
+    const chunks = await Promise.all(vault.video.parts.map((p) => fetch(p).then((r) => { if (!r.ok) throw new Error('load'); return r.arrayBuffer(); })));
+    const plain = await decrypt(await new Blob(chunks).arrayBuffer(), master, CONTENT_ITER);
     document.getElementById('video').src = URL.createObjectURL(new Blob([plain], { type: 'video/mp4' }));
   } catch (x) {
-    err.textContent = x.message === 'bad' ? 'Incorrect password.' : 'Could not load the portal. Please try again.';
+    err.textContent = x.message === 'bad' ? 'Incorrect username or password.' : 'Could not load the portal. Please try again.';
     err.classList.add('show');
   }
   prog.classList.remove('show'); btn.disabled = false;

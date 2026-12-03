@@ -1,34 +1,35 @@
 # leandrous.com
 
-Redesigned website for **Leandrous LLC**, hosted free on **GitHub Pages**. No build step and no extra services.
+Website for **Leandrous LLC**, hosted free on **GitHub Pages**. No build step and no extra services.
 
-- Live preview: https://adminsentinelparadiseai.github.io/leandrous-preview/
-- Files: `index.html`, `styles.css`, `main.js`, `privacy.html`, `assets/`
+- Preview: https://adminsentinelparadiseai.github.io/leandrous-preview/
+- Pages: `index.html` (main site), `sponsors/` (Quasar Sponsoring Program), `secure.html` (Secure Portal), `privacy.html`
+- SEO: canonical + Open Graph tags, Organization schema, `robots.txt`, `sitemap.xml` (all point at https://leandrous.com/)
 
-## Secure Portal
+## Secure Portal (per-person logins)
 
-The "Secure Portal" buttons open a **private Google Drive folder** called *Leandrous Secure Portal*, owned by admin@sentinelparadise.ai.
+Each person signs in with their own username (their @Leandrous.com address) and their own password.
 
-- **Share a document:** put it in that folder.
-- **Give someone access:** in Drive, right-click the folder → **Share** → add their email address as **Viewer**. They sign in with their own Google account.
-- **Remove access:** open Share again and remove the person.
-- **Never** set the folder to "Anyone with the link".
+- The portal files (`vault.bin`, `briefing.k*`) are encrypted with one random master key.
+- `users.json` holds one key slot per person: the master key, encrypted with that person's password, filed under a hash of the username. Nobody can read the roster or anyone's password from it.
+- Logins are managed with `portal-tools/portal.rb` (kept off GitHub, with its `secrets/` folder):
+  - `ruby portal.rb reset USERNAME` gives one person a new temporary password
+  - `ruby portal.rb add "Name" USERNAME EMAIL` / `ruby portal.rb remove USERNAME`
+  - then upload the new `users.json`
+- Limits of a static site: people can't change their own password (ask for a reset instead), and removing someone stops new sign-ins but not copies they already saved. For a hard cut-off, re-key the portal.
 
 ## Updating the site
 
 Edit or upload files on GitHub. Pages republishes them within about a minute.
-Open copies of the page reload on their own when `version.json` changes, so bump its number with each update.
+Bump the number in `version.json` with each update.
 
 ## Point leandrous.com here (when Ted approves)
 
-Current DNS (checked Nov 4, 2026): the nameservers are `ns1–ns4.mysecurecloudhost.com`, the site is at `185.181.252.197`, and **email (MX) points to `leandrous.com` itself, on the same server**.
+DNS for leandrous.com is at the current web host (nameservers `ns1–ns4.mysecurecloudhost.com`; registrar Squarespace Domains; renews 2/3/2027).
+The website and **company email** both run on that host at `185.181.252.197` (MX = `leandrous.com`), so email must be protected first.
 
-1. **Protect email first.** At the current DNS host, add an **A** record for `mail` → `185.181.252.197`.
-   Change **MX** to `0 mail.leandrous.com`, then confirm email still works.
-   Also update the SPF record: replace `+a` with `+ip4:185.181.252.197`.
-2. In this repo, go to **Settings → Pages → Custom domain**, enter `leandrous.com` and save. This adds a `CNAME` file.
-3. At the DNS host, replace the website records:
-   - `leandrous.com` **A** records: `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`
-   - `www` **CNAME**: `adminsentinelparadiseai.github.io`
-4. When the certificate is ready (up to a day), tick **Enforce HTTPS** in Settings → Pages.
-5. Keep the old hosting plan active, since it still runs the email.
+1. **Protect email first.** In the host's DNS zone editor: make `mail.leandrous.com` an **A** record → `185.181.252.197` (it is currently a CNAME to `leandrous.com`, which would follow the website away). Change **MX** to `0 mail.leandrous.com`. Send a test email to an @Leandrous.com address and confirm it forwards.
+2. In this repo: **Settings → Pages → Custom domain** → `leandrous.com` → Save (this adds a `CNAME` file).
+3. In the DNS zone: replace the `leandrous.com` **A** record with four A records `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`, and set `www` to **CNAME** `adminsentinelparadiseai.github.io`. Leave `dms`, `mail`, `cpanel`/`webmail` and the SPF TXT record pointing at the old host.
+4. When the certificate is ready (minutes to a day), tick **Enforce HTTPS** in Settings → Pages.
+5. Keep the old hosting plan active: it still runs company email and dms.leandrous.com.
