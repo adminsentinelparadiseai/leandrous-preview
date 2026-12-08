@@ -11,12 +11,14 @@ Website for **Leandrous LLC**, hosted free on **GitHub Pages**. No build step an
 Each person signs in with their own username (their @Leandrous.com address) and their own password.
 
 - The portal files (`vault.bin`, `briefing.k*`) are encrypted with one random master key.
-- `users.json` holds one key slot per person: the master key, encrypted with that person's password, filed under a hash of the username. Nobody can read the roster or anyone's password from it.
+- The leandrous.com host runs `portal-api.php` (cPanel only, not in this repo). Per person it stores the key slot (the master key encrypted in the browser with that person's password), sha256 of a PBKDF2 auth key, and a "set your password" flag. No passwords are stored anywhere.
+- First sign-in with a temporary password asks the person to set their own (once). Temporary passwords ignore case, dashes and spaces; the username can be the @Leandrous.com address, the short name, or the email the login was sent to.
+- This GitHub copy redirects `secure.html` to https://leandrous.com/secure.html (GitHub Pages cannot run the API).
 - Logins are managed with `portal-tools/portal.rb` (kept off GitHub, with its `secrets/` folder):
   - `ruby portal.rb reset USERNAME` gives one person a new temporary password
   - `ruby portal.rb add "Name" USERNAME EMAIL` / `ruby portal.rb remove USERNAME`
-  - then upload the new `users.json`
-- Limits of a static site: people can't change their own password (ask for a reset instead), and removing someone stops new sign-ins but not copies they already saved. For a hard cut-off, re-key the portal.
+  - then upload `cpanel-only/portal-data/seed.json` to cPanel `newdesign/portal-data/`
+- Removing someone stops new sign-ins but not copies they already saved. For a hard cut-off, re-key the portal.
 
 ## Updating the site
 

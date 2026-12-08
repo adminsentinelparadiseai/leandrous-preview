@@ -32,7 +32,7 @@
     <form class="auth-card" id="unlock" autocomplete="off">
       <img src="assets/logo.png" alt="Leandrous">
       <h1>Secure Portal</h1>
-      <p class="sub">Confidential materials shared by the founder. Sign in with the username and password sent to you.</p>
+      <p class="sub">Confidential materials shared by the founder. Sign in with the username and password sent to you. First time? You will be asked to set your own password.</p>
       <div class="auth-err" id="err" role="alert"></div>
       <label for="user">Username</label>
       <input id="user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="YourName@Leandrous.com" required>
@@ -42,6 +42,18 @@
       <p class="progress" id="progress">Signing in…</p>
       <p class="fine" style="text-align:center;margin-top:.6rem">Forgot your password or need help? Email <a href="mailto:DesiraeL@Leandrous.com?subject=Secure%20Portal%20help">DesiraeL@Leandrous.com</a></p>
       <a class="back" href="./">← Back to leandrous.com</a>
+    </form>
+    <form class="auth-card" id="change" autocomplete="off" style="display:none">
+      <img src="assets/logo.png" alt="Leandrous">
+      <h1>Set your password</h1>
+      <p class="sub">Welcome! Please replace your temporary password with one of your own. You will only be asked once.</p>
+      <div class="auth-err" id="err2" role="alert"></div>
+      <label for="npw">New password (at least 10 characters)</label>
+      <input id="npw" type="password" autocomplete="new-password" minlength="10" required>
+      <label for="npw2">Type it again</label>
+      <input id="npw2" type="password" autocomplete="new-password" minlength="10" required>
+      <button class="btn btn-gold" type="submit">Save password</button>
+      <p class="progress" id="progress2">Saving…</p>
     </form>
   </main>
 
@@ -64,57 +76,115 @@
   </main>
 
 <script>
-// Per-person logins for a static site.
-// The portal files are encrypted (AES-256-CBC, OpenSSL "Salted__" format, PBKDF2-SHA256) with one random master key.
-// users.json holds one "key slot" per person: the master key encrypted with that person's own password,
-// filed under a hash of their username. Passwords never leave the browser and are never stored anywhere.
-const SLOT_ITER = 250000, CONTENT_ITER = 1000, PEPPER = 'leandrous-portal:';
+// Per-person logins. The portal files are encrypted (AES-256-CBC, OpenSSL "Salted__" format, PBKDF2-SHA256)
+// with one random master key. The server (portal-api.php) keeps, per person, a "key slot" (the master key
+// encrypted in the browser with that person's password), sha256 of an auth key derived from the password,
+// and a one-time "set your password" flag. Passwords never leave the browser and are never stored.
+if (/github\.io$/.test(location.hostname)) location.replace('https://leandrous.com/secure.html');
+const SLOT_ITER = 250000, CONTENT_ITER = 1000, PEPPER = 'leandrous-portal:', API = 'portal-api.php';
+const te = new TextEncoder();
+async function kdf(password, salt, iter, bytes) {
+  const base = await crypto.subtle.importKey('raw', te.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, bytes * 8));
+}
 async function decrypt(buf, password, iter) {
   const bytes = new Uint8Array(buf);
-  const salt = bytes.slice(8, 16), data = bytes.slice(16);
-  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, 384));
+  const bits = await kdf(password, bytes.slice(8, 16), iter, 48);
   const key = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-CBC', false, ['decrypt']);
-  return crypto.subtle.decrypt({ name: 'AES-CBC', iv: bits.slice(32, 48) }, key, data);
+  return crypto.subtle.decrypt({ name: 'AES-CBC', iv: bits.slice(32, 48) }, key, bytes.slice(16));
 }
+async function encrypt(text, password, iter) {
+  const salt = crypto.getRandomValues(new Uint8Array(8));
+  const bits = await kdf(password, salt, iter, 48);
+  const key = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-CBC', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv: bits.slice(32, 48) }, key, te.encode(text)));
+  const out = new Uint8Array(16 + ct.length); out.set(te.encode('Salted__')); out.set(salt, 8); out.set(ct, 16);
+  return btoa(String.fromCharCode(...out));
+}
+const hex = (a) => [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
+const authKey = async (pw, id) => hex(await kdf(pw, te.encode('leandrous-auth:' + id), SLOT_ITER, 32));
 const norm = (u) => u.normalize('NFKD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
-async function slotId(u) {
-  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(PEPPER + norm(u)));
-  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const fullUser = (u) => { const n = norm(u); return n.includes('@') ? n : n + '@leandrous.com'; };
+const slotId = async (u) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', te.encode(PEPPER + fullUser(u)))));
+// Clean pasted text (stray spaces, invisible characters). Temporary passwords ignore case, dashes and spaces.
+const clean = (p) => p.replace(/[​-‍⁠﻿]/g, '').replace(/ /g, ' ').trim();
+const canonTemp = (p) => p.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+function candidates(pw) {
+  const t = clean(pw), c = canonTemp(t), list = [];
+  if (/^[A-Za-z0-9\s\-–—]+$/.test(t) && c.length === 12) list.push(c);
+  if (!list.includes(t)) list.push(t);
+  return list;
+}
+async function api(body) {
+  const r = await fetch(API, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (r.status === 401) throw new Error('bad');
+  if (r.status === 429) throw new Error('wait');
+  if (!r.ok) throw new Error('load');
+  return r.json();
 }
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const form = document.getElementById('unlock'), err = document.getElementById('err'), prog = document.getElementById('progress');
-form.addEventListener('submit', async (e) => {
+const MSG = { bad: 'Incorrect username or password.', wait: 'Too many tries. Please wait 15 minutes and try again.', load: 'Could not load the portal. Please try again.' };
+const $ = (id) => document.getElementById(id);
+let session = null; // { id, auth, master }
+
+async function openVault(master) {
+  const vaultBuf = await fetch('vault.bin', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error('load'); return r.arrayBuffer(); });
+  const vault = JSON.parse(new TextDecoder().decode(await decrypt(vaultBuf, master, CONTENT_ITER)));
+  $('gate').style.display = 'none';
+  $('vault').classList.add('open');
+  $('videoTitle').textContent = vault.video.title + ' · ' + vault.video.duration;
+  $('docs').href = vault.documentsUrl;
+  $('contacts').innerHTML = vault.contacts.map((c) =>
+    `<div class="card"><h3>${esc(c.name)}</h3><p>${esc(c.role)}</p>` +
+    (c.phone ? `<p><a href="tel:${esc(c.phone.replace(/[^0-9+]/g, ''))}">${esc(c.phone)}</a></p>` : '') +
+    (c.email ? `<p><a href="mailto:${esc(c.email)}">${esc(c.email)}</a></p>` : '') + `</div>`).join('');
+  const chunks = await Promise.all(vault.video.parts.map((p) => fetch(p).then((r) => { if (!r.ok) throw new Error('load'); return r.arrayBuffer(); })));
+  const plain = await decrypt(await new Blob(chunks).arrayBuffer(), master, CONTENT_ITER);
+  $('video').src = URL.createObjectURL(new Blob([plain], { type: 'video/mp4' }));
+}
+
+$('unlock').addEventListener('submit', async (e) => {
   e.preventDefault();
-  err.classList.remove('show'); prog.classList.add('show');
-  const btn = form.querySelector('button'); btn.disabled = true;
-  const user = document.getElementById('user').value, pw = document.getElementById('pw').value;
+  const err = $('err'), prog = $('progress'), btn = e.target.querySelector('button');
+  err.classList.remove('show'); prog.classList.add('show'); btn.disabled = true;
   try {
-    const users = await fetch('users.json', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error('load'); return r.json(); });
-    const slot = users.slots[await slotId(user)];
-    let master, vault;
-    try {
-      if (!slot) throw new Error('bad');
-      master = new TextDecoder().decode(await decrypt(b64(slot), pw, users.iter || SLOT_ITER));
-      const vaultBuf = await fetch('vault.bin', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error('load'); return r.arrayBuffer(); });
-      vault = JSON.parse(new TextDecoder().decode(await decrypt(vaultBuf, master, CONTENT_ITER)));
-    } catch (x) { throw new Error(x && x.message === 'load' ? 'load' : 'bad'); }
-    document.getElementById('pw').value = '';
-    document.getElementById('gate').style.display = 'none';
-    document.getElementById('vault').classList.add('open');
-    document.getElementById('videoTitle').textContent = vault.video.title + ' · ' + vault.video.duration;
-    document.getElementById('docs').href = vault.documentsUrl;
-    document.getElementById('contacts').innerHTML = vault.contacts.map((c) =>
-      `<div class="card"><h3>${esc(c.name)}</h3><p>${esc(c.role)}</p>` +
-      (c.phone ? `<p><a href="tel:${esc(c.phone.replace(/[^0-9+]/g, ''))}">${esc(c.phone)}</a></p>` : '') +
-      (c.email ? `<p><a href="mailto:${esc(c.email)}">${esc(c.email)}</a></p>` : '') + `</div>`).join('');
-    const chunks = await Promise.all(vault.video.parts.map((p) => fetch(p).then((r) => { if (!r.ok) throw new Error('load'); return r.arrayBuffer(); })));
-    const plain = await decrypt(await new Blob(chunks).arrayBuffer(), master, CONTENT_ITER);
-    document.getElementById('video').src = URL.createObjectURL(new Blob([plain], { type: 'video/mp4' }));
+    const { id } = await api({ action: 'resolve', id: await slotId($('user').value) });
+    let res = null, used = null, auth = null;
+    for (const pw of candidates($('pw').value)) {
+      auth = await authKey(pw, id);
+      try { res = await api({ action: 'login', id, auth }); used = pw; break; } catch (x) { if (x.message !== 'bad') throw x; }
+    }
+    if (!res) throw new Error('bad');
+    let master;
+    try { master = new TextDecoder().decode(await decrypt(b64(res.slot), used, SLOT_ITER)); } catch (x) { throw new Error('bad'); }
+    $('pw').value = '';
+    session = { id, auth, master };
+    if (res.must) { $('unlock').style.display = 'none'; $('change').style.display = ''; $('npw').focus(); }
+    else await openVault(master);
   } catch (x) {
-    err.textContent = x.message === 'bad' ? 'Incorrect username or password.' : 'Could not load the portal. Please try again.';
-    err.classList.add('show');
+    err.textContent = MSG[x.message] || MSG.load; err.classList.add('show');
+  }
+  prog.classList.remove('show'); btn.disabled = false;
+});
+
+$('change').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('err2'), prog = $('progress2'), btn = e.target.querySelector('button');
+  err.classList.remove('show');
+  const a = clean($('npw').value), b = clean($('npw2').value);
+  const fail = (m) => { err.textContent = m; err.classList.add('show'); };
+  if (a.length < 10) return fail('Please use at least 10 characters.');
+  if (a !== b) return fail('The two passwords do not match.');
+  prog.classList.add('show'); btn.disabled = true;
+  try {
+    const newAuth = await authKey(a, session.id);
+    const newSlot = await encrypt(session.master, a, SLOT_ITER);
+    await api({ action: 'change', id: session.id, auth: session.auth, newAuth, newSlot });
+    $('npw').value = ''; $('npw2').value = '';
+    await openVault(session.master);
+  } catch (x) {
+    fail(x.message === 'bad' ? 'Your session expired. Please reload the page and sign in again.' : 'Could not save your password. Please try again.');
   }
   prog.classList.remove('show'); btn.disabled = false;
 });
