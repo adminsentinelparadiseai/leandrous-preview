@@ -1,0 +1,18 @@
+{
+  "updated": "2026-12-08",
+  "programs": [
+    {"id":"training","status":"Update coming","note":""},
+    {"id":"sponsor","status":"Update coming","note":""},
+    {"id":"marketing","status":"Update coming","note":""},
+    {"id":"development","status":"Update coming","note":""},
+    {"id":"funding","status":"Update coming","note":""},
+    {"id":"patent","status":"Update coming","note":""},
+    {"id":"montana","status":"Update coming","note":""},
+    {"id":"madagascar","status":"Update coming","note":""},
+    {"id":"africa600","status":"Update coming","note":""},
+    {"id":"garfield","status":"Update coming","note":""},
+    {"id":"tricounty","status":"Update coming","note":""},
+    {"id":"livestream","status":"Update coming","note":""},
+    {"id":"ohio-plant","status":"Update coming","note":""}
+  ]
+}
