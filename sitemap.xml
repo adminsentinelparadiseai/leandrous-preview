@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://leandrous.com/</loc></url>
+  <url><loc>https://leandrous.com/</loc><lastmod>2026-12-11</lastmod></url>
+  <url><loc>https://leandrous.com/endorsements.html</loc><lastmod>2026-12-11</lastmod></url>
+  <url><loc>https://leandrous.com/quasar.html</loc><lastmod>2026-12-11</lastmod></url>
   <url><loc>https://leandrous.com/privacy.html</loc></url>
 </urlset>
